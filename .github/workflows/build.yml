@@ -71,19 +71,12 @@ jobs:
           print("Icons generated successfully")
           PYEOF
 
-      - name: Generate upload keystore
+      - name: Restore registered upload keystore
         run: |
-          keytool -genkeypair -v \
-            -keystore upload.keystore \
-            -alias upload \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass SmartNotes2026! \
-            -keypass SmartNotes2026! \
-            -dname "CN=SmartNotes Studio, OU=SmartNotes, O=Grand Sud Nautic, L=France, ST=France, C=FR"
-          echo "Keystore SHA256 fingerprint:"
-          keytool -list -v -keystore upload.keystore -alias upload -storepass SmartNotes2026! | grep SHA256
+          echo "Restoring upload keystore registered with Play Console (build #5 key)..."
+          base64 -d keystore.b64 > upload.keystore
+          echo "Keystore SHA1 fingerprint:"
+          keytool -list -v -keystore upload.keystore -alias upload -storepass SmartNotes2026! | grep SHA1
 
       - name: Build signed AAB
         run: |
