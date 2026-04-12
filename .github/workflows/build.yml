@@ -107,3 +107,17 @@ jobs:
         run: |
           echo "=== IMPORTANT: Note your SHA256 fingerprint for Digital Asset Links ==="
           keytool -list -v -keystore upload.keystore -alias upload -storepass SmartNotes2026! | grep -A 1 "SHA256:"
+
+      - name: Create GitHub Release with AAB
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="release-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" \
+            app/build/outputs/bundle/release/app-release.aab \
+            upload.keystore \
+            --title "SmartNotes Studio AAB $TAG" \
+            --notes "Signed AAB for Google Play Store upload. Keystore included for future updates." \
+            --repo "$GITHUB_REPOSITORY"
+          echo "Release created: $TAG"
+          echo "AAB download URL: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/app-release.aab"
