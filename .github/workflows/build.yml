@@ -1,5 +1,13 @@
 name: Build Android AAB for Google Play
 
+# Construit le fichier .aab signé à envoyer dans la Play Console.
+# La clé de signature n'est JAMAIS dans le dépôt : elle vient des secrets GitHub
+# (Settings → Secrets and variables → Actions) :
+#   ANDROID_KEYSTORE_BASE64   contenu du fichier upload-keystore.jks encodé en base64
+#   ANDROID_KEYSTORE_PASSWORD mot de passe du keystore
+#   ANDROID_KEY_ALIAS         alias de la clé (upload)
+#   ANDROID_KEY_PASSWORD      mot de passe de la clé
+
 on:
   push:
     branches: [ main ]
@@ -8,9 +16,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -20,99 +26,60 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Generate Gradle wrapper
+      # Le SDK Android est préinstallé sur les machines GitHub (ANDROID_HOME).
+      # L'action android-actions/setup-android échoue désormais (paquet « tools » supprimé) : on ne l'utilise plus.
+      - name: Check Android SDK
         run: |
-          # Download gradle wrapper jar from official Gradle releases
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || echo "SDK 36 sera téléchargé par Gradle"
+
+      - name: Gradle wrapper
+        run: |
           mkdir -p gradle/wrapper
-          curl -L "https://raw.githubusercontent.com/gradle/gradle/v8.11.1/gradle/wrapper/gradle-wrapper.jar" \
+          curl -fsSL "https://raw.githubusercontent.com/gradle/gradle/v8.11.1/gradle/wrapper/gradle-wrapper.jar" \
             -o gradle/wrapper/gradle-wrapper.jar
           chmod +x gradlew
 
-      - name: Generate placeholder icons
+      - name: Restore upload keystore from secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          python3 << 'PYEOF'
-          import os, struct, zlib
-
-          def make_png(width, height, r, g, b):
-              sig = bytes([137,80,78,71,13,10,26,10])
-              def chunk(t, d):
-                  tb = t.encode('ascii')
-                  crc = zlib.crc32(tb + d) & 0xffffffff
-                  return struct.pack('>I', len(d)) + tb + d + struct.pack('>I', crc)
-              ihdr = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
-              row = bytes([0] + [r,g,b]*width)
-              raw = row * height
-              idat = chunk('IDAT', zlib.compress(raw))
-              return sig + chunk('IHDR', ihdr) + idat + chunk('IEND', b'')
-
-          sizes = {
-              'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96,
-              'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192
-          }
-          splash_sizes = {
-              'drawable-mdpi': 300, 'drawable-hdpi': 450, 'drawable-xhdpi': 600,
-              'drawable-xxhdpi': 900, 'drawable-xxxhdpi': 1200
-          }
-          base = 'app/src/main/res'
-          for folder, size in sizes.items():
-              path = f'{base}/{folder}'
-              os.makedirs(path, exist_ok=True)
-              png = make_png(size, size, 124, 58, 237)
-              open(f'{path}/ic_launcher.png', 'wb').write(png)
-              open(f'{path}/ic_maskable.png', 'wb').write(png)
-          for folder, size in splash_sizes.items():
-              path = f'{base}/{folder}'
-              os.makedirs(path, exist_ok=True)
-              png = make_png(size, size, 250, 245, 255)
-              open(f'{path}/splash.png', 'wb').write(png)
-          print("Icons generated successfully")
-          PYEOF
-
-      - name: Restore registered upload keystore
-        run: |
-          echo "Restoring upload keystore registered with Play Console (build #5 key)..."
-          base64 -d keystore.b64 > upload.keystore
-          echo "Keystore SHA1 fingerprint:"
-          keytool -list -v -keystore upload.keystore -alias upload -storepass SmartNotes2026! | grep SHA1
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::Secrets de signature absents : AAB NON SIGNÉ (test de compilation uniquement, à ne pas envoyer à Google Play)."
+            echo "SIGNED=false" >> "$GITHUB_ENV"
+          else
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          fi
 
       - name: Build signed AAB
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew bundleRelease \
-            -PSTORE_FILE=../upload.keystore \
-            -PSTORE_PASSWORD=SmartNotes2026! \
-            -PKEY_ALIAS=upload \
-            -PKEY_PASSWORD=SmartNotes2026!
+          if [ "$SIGNED" = "true" ]; then
+            ./gradlew bundleRelease --no-daemon \
+              -PSTORE_FILE="$RUNNER_TEMP/upload.keystore" \
+              -PSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
+              -PKEY_ALIAS="$ANDROID_KEY_ALIAS" \
+              -PKEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+          else
+            ./gradlew bundleRelease --no-daemon
+          fi
+
+      - name: Show signing certificate (SHA-256 of the upload key)
+        run: |
+          keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab | grep -E "SHA256|Owner" || true
+
+      - name: Remove keystore from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.keystore"
 
       - name: Upload AAB
         uses: actions/upload-artifact@v4
         with:
-          name: SmartNotes-Studio-release
+          name: SmartNotes-Studio-release-aab${{ env.SIGNED == 'true' && '' || '-NON-SIGNE' }}
           path: app/build/outputs/bundle/release/app-release.aab
-
-      - name: Upload Keystore (SAVE THIS - needed for future updates!)
-        uses: actions/upload-artifact@v4
-        with:
-          name: upload-keystore-SAVE-THIS
-          path: upload.keystore
-
-      - name: Show keystore fingerprint
-        run: |
-          echo "=== IMPORTANT: Note your SHA256 fingerprint for Digital Asset Links ==="
-          keytool -list -v -keystore upload.keystore -alias upload -storepass SmartNotes2026! | grep -A 1 "SHA256:"
-
-      - name: Create GitHub Release with AAB
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="release-$(date +%Y%m%d-%H%M%S)"
-          gh release create "$TAG" \
-            app/build/outputs/bundle/release/app-release.aab \
-            upload.keystore \
-            --title "SmartNotes Studio AAB $TAG" \
-            --notes "Signed AAB for Google Play Store upload. Keystore included for future updates." \
-            --repo "$GITHUB_REPOSITORY"
-          echo "Release created: $TAG"
-          echo "AAB download URL: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/app-release.aab"
+          retention-days: 30

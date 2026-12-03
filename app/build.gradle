@@ -23,7 +23,7 @@ plugins {
 def twaManifest = [
     applicationId: 'com.smartnotes_studio.twa',
     hostName: 'smartnotes-studio.com', // The domain being opened in the TWA.
-    launchUrl: '/', // The start path for the TWA. Must be relative to the domain.
+    launchUrl: '/?source=twa', // ?source=twa : le site masque les paiements dans l'app (politique Paiements Google Play).
     name: 'SmartNotes Studio', // The application name.
     launcherName: 'SmartNotes', // The name shown on the Android Launcher.
     themeColor: '#7C3AED', // The color used for the status bar.
@@ -56,9 +56,9 @@ android {
     defaultConfig {
         applicationId "com.smartnotes_studio.twa"
         minSdkVersion 21
-        targetSdkVersion 35
-        versionCode 2
-        versionName "1.0.0.1"
+        targetSdkVersion 36 // exigé par Google Play depuis le 31/08/2026
+        versionCode 3
+        versionName "1.1.0"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name
