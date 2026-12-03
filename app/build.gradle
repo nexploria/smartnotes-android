@@ -160,7 +160,10 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            signingConfig signingConfigs.release
+            // Signé seulement si la clé est fournie (secrets GitHub) ; sinon AAB non signé pour test de compilation.
+            if (project.hasProperty("STORE_FILE")) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     compileOptions {
